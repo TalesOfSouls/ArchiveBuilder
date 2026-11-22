@@ -23,11 +23,11 @@
 #include "../cOMS/object/ModelParser.h"
 #include "../cOMS/object/TextureAtlas.cpp"
 #include "../cOMS/localization/Language.cpp"
-#include "../cOMS/gpuapi/opengl/ShaderUtils.h"
-#include "../cOMS/gpuapi/direct3d/ShaderUtils.h"
+// Shader optimization without the gpu api headers (d3d12/opengl) -> builds on every platform
+#include "../cOMS/gpuapi/ShaderOptimize.h"
 
 #define STB_IMAGE_IMPLEMENTATION
-#include "../EngineDependencies/image/stb_image.h"
+#include "third_party/stb/stb_image.h"
 
 // Archive mode (command line -d / -r, default debug)
 //      debug       debug archives: text assets keep their debug blocks
@@ -165,9 +165,9 @@ int32 asset_debug_blocks(const char* input, char* output, bool release, const ch
 
 void enum_name_from_path(const char* path, char* enum_name) {
     // Extract the last directory and file name
-    const char* last_dir = strrchr(path, '/');
+    const char* last_dir = str_right(path, '/');
     if (!last_dir) {
-        last_dir = strrchr(path, '\\');
+        last_dir = str_right(path, '\\');
     }
 
     if (!last_dir) {
@@ -176,10 +176,10 @@ void enum_name_from_path(const char* path, char* enum_name) {
     }
 
     const char* file_name = last_dir + 1;
-    strcpy(enum_name, file_name);
+    str_copy(enum_name, file_name);
 
     // Remove file extension
-    char* dot = strrchr(enum_name, '.');
+    char* dot = str_right(enum_name, '.');
     if (dot != NULL) {
         *dot = '_';
     }
@@ -187,7 +187,7 @@ void enum_name_from_path(const char* path, char* enum_name) {
     // If the file contains multiple . as file extension we ignore the last one
     // The reason for this is that we sometimes need platform/api specific file names
     // but in our enum we need the same name between all enums (e.g. compiled vulkan shaders)
-    char* dot2 = strrchr(enum_name, '.');
+    char* dot2 = str_right(enum_name, '.');
     if (dot2 != NULL && last_dir < dot2) {
         *dot2 = '_';
         *dot = '\0';
@@ -205,9 +205,9 @@ void enum_name_from_path(const char* path, char* enum_name) {
 
 void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_count, char* output_path, int32 toc_id)
 {
-    char* last_dir = strrchr(output_path, '/');
+    char* last_dir = str_right(output_path, '/');
     if (!last_dir) {
-        last_dir = strrchr(output_path, '\\');
+        last_dir = str_right(output_path, '\\');
     }
 
     ++last_dir;
@@ -215,7 +215,7 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
     char output_name[64];
     char namespace_name[64];
 
-    strcpy(output_name, last_dir);
+    str_copy(output_name, last_dir);
     output_name[0] = (char) toupper(*output_name);
 
     last_dir = output_name;
@@ -228,12 +228,12 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
         ++last_dir;
     }
 
-    strcpy(namespace_name, output_name);
+    str_copy(namespace_name, output_name);
     str_toupper(namespace_name);
 
     byte* enum_file_data = memory_get(memory_volatile, 1 * MEGABYTE, sizeof(size_t));
 
-    sprintf((char *) enum_file_data,
+    sprintf_fast((char *) enum_file_data,
         "/**\n"
         " * Jingga\n"
         " *\n"
@@ -251,26 +251,26 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
         output_name
     );
 
-    char* enum_file_data_temp = (char *) enum_file_data + strlen((char *) enum_file_data);
+    char* enum_file_data_temp = (char *) enum_file_data + str_length((char *) enum_file_data);
     for (int32 i = 0; i < asset_count; ++i) {
         // Add the entry to the enum file content
-        enum_file_data_temp += sprintf(
+        enum_file_data_temp += sprintf_fast(
             enum_file_data_temp,
             "    AA_ID_%s = %d | (%d << 24),\n",
             &enum_char[64 * i], i, toc_id
         );
     }
 
-    sprintf(enum_file_data_temp,
+    sprintf_fast(enum_file_data_temp,
         "};\n\n"
         "#endif\n"
     );
 
     FileBody enum_file = {0};
     enum_file.content = enum_file_data;
-    enum_file.size = strlen((char *) enum_file_data);
+    enum_file.size = str_length((char *) enum_file_data);
 
-    char* dot = strrchr(output_path, '.');
+    char* dot = str_right(output_path, '.');
     if (dot != NULL) {
         ++dot;
         *dot++ = 'h';
@@ -292,9 +292,9 @@ void build_asset(
     char abs_input_path[PATH_MAX_LENGTH] = {0};
     if (*input_path == '.') {
         memcpy(abs_input_path, rel_path, PATH_MAX_LENGTH);
-        strcpy(abs_input_path + strlen(abs_input_path), input_path + 1);
+        str_copy(abs_input_path + str_length(abs_input_path), input_path + 1);
     } else {
-        strcpy(abs_input_path, input_path);
+        str_copy(abs_input_path, input_path);
     }
 
     if (!file_exists(abs_input_path)) {
@@ -305,7 +305,7 @@ void build_asset(
     enum_name_from_path(abs_input_path, &enum_char[64 * header->asset_count]);
 
     // Get the file extension of the asset (we handle file types differently)
-    const char* extension = strrchr(abs_input_path, '.');
+    const char* extension = str_right(abs_input_path, '.');
 
     byte* element_start = *archive_body;
 
@@ -315,7 +315,7 @@ void build_asset(
 
     ++header->asset_count;
 
-    if (strncmp(extension, ".wav", sizeof("wav") - 1) == 0) {
+    if (str_compare(extension, ".wav", sizeof("wav") - 1) == 0) {
         element->type = ASSET_TYPE_AUDIO;
 
         // Read file
@@ -330,7 +330,7 @@ void build_asset(
         *archive_body += qoa_encode(&audio, *archive_body);
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (strncmp(extension, ".objtxt", sizeof("objtxt") - 1) == 0) {
+    } else if (str_compare(extension, ".objtxt", sizeof("objtxt") - 1) == 0) {
         element->type = ASSET_TYPE_OBJ;
 
         // Read file
@@ -343,7 +343,7 @@ void build_asset(
         *archive_body += element->uncompressed;
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (strncmp(extension, ".modeltxt", sizeof(".modeltxt") - 1) == 0) {
+    } else if (str_compare(extension, ".modeltxt", sizeof(".modeltxt") - 1) == 0) {
         element->type = ASSET_TYPE_MODEL;
 
         // Read file (null terminated)
@@ -368,7 +368,7 @@ void build_asset(
         *archive_body += element->uncompressed;
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (strncmp(extension, ".langtxt", sizeof("langtxt") - 1) == 0) {
+    } else if (str_compare(extension, ".langtxt", sizeof("langtxt") - 1) == 0) {
         element->type = ASSET_TYPE_LANGUAGE;
 
         // Read file
@@ -381,7 +381,7 @@ void build_asset(
         *archive_body += element->uncompressed;
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (strncmp(extension, ".atlastxt", sizeof("atlastxt") - 1) == 0) {
+    } else if (str_compare(extension, ".atlastxt", sizeof("atlastxt") - 1) == 0) {
         element->type = ASSET_TYPE_TEXTURE_ATLAS;
 
         // Read file
@@ -432,7 +432,7 @@ void build_asset(
             );
         }
         header->asset_dependencies[element->dependency_start + dependency_index] = texture_id;
-    } else if (strncmp(extension, ".fonttxt", sizeof("fonttxt") - 1) == 0) {
+    } else if (str_compare(extension, ".fonttxt", sizeof("fonttxt") - 1) == 0) {
         element->type = ASSET_TYPE_FONT;
 
         // Read file
@@ -484,12 +484,14 @@ void build_asset(
             );
         }
         header->asset_dependencies[element->dependency_start + dependency_index] = texture_id;
-    } else if (strncmp(extension, ".themetxt", sizeof("themetxt") - 1) == 0) {
+    } else if (str_compare(extension, ".themetxt", sizeof("themetxt") - 1) == 0) {
         element->type = ASSET_TYPE_THEME;
 
         // Read file
-        UITheme theme;
-        theme.data = memory_get(memory_volatile, file_size(abs_input_path) * 2 + sizeof(UITheme), 4);
+        // WARNING: theme_from_file_txt needs data + data_size (same capacity as the theme_builder)
+        UITheme theme = {};
+        theme.data_size = 5 * MEGABYTE;
+        theme.data = memory_get(memory_volatile, theme.data_size, alignof(size_t));
         theme_from_file_txt(&theme, abs_input_path, memory_volatile);
 
         // Create output data
@@ -497,41 +499,41 @@ void build_asset(
         *archive_body += element->uncompressed;
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (strncmp(extension, ".png", sizeof("png") - 1) == 0
-        || strncmp(extension, ".bmp", sizeof("bmp") - 1) == 0
-        || strncmp(extension, ".tga", sizeof("tga") - 1) == 0
+    } else if (str_compare(extension, ".png", sizeof("png") - 1) == 0
+        || str_compare(extension, ".bmp", sizeof("bmp") - 1) == 0
+        || str_compare(extension, ".tga", sizeof("tga") - 1) == 0
     ) {
         element->type = ASSET_TYPE_IMAGE;
 
         Image image = {0};
 
-        if (strncmp(extension, ".png", sizeof("png") - 1) == 0) {
-            // @todo Once we have implemented our own png just use the image_from_file function below
-            int32 w2,h2;
-            byte* data2 = stbi_load(abs_input_path, &w2, &h2, 0, 4);
-
-            image.width = w2;
-            image.height = h2;
-            image.pixel_count = w2 * h2;
-            image.pixels = data2;
-            image.image_settings |= 4;
-        } else {
-            image_from_file(&image, abs_input_path, memory_volatile);
+        // png, bmp + tga are loaded by stb_image -> every image has the same layout (rgba, first row = top)
+        // @todo Once we have implemented our own png use image_from_file (it needs pre-allocated pixels)
+        int32 width;
+        int32 height;
+        byte* const pixels = stbi_load(abs_input_path, &width, &height, 0, 4);
+        if (!pixels) {
+            printf("\x1b[31m%s: %s\x1b[0m\n", abs_input_path, stbi_failure_reason());
+            exit(EXIT_FAILURE);
         }
+
+        image.width = width;
+        image.height = height;
+        image.pixel_count = width * height;
+        image.pixels = pixels;
+        image.image_settings |= 4;
 
         element->uncompressed = image_data_size(&image);
 
         *archive_body += image_header_to_data(&image, *archive_body);
         *archive_body += qoi_encode(&image, *archive_body);
 
-        if (strncmp(extension, ".png", sizeof("png") - 1) == 0) {
-            free(image.pixels);
-        }
+        stbi_image_free(pixels);
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (strncmp(extension, ".fs", sizeof("fs") - 1) == 0
-        || strncmp(extension, ".vs", sizeof("vs") - 1) == 0
-        || strncmp(extension, ".hlsl", sizeof("hlsl") - 1) == 0
+    } else if (str_compare(extension, ".fs", sizeof("fs") - 1) == 0
+        || str_compare(extension, ".vs", sizeof("vs") - 1) == 0
+        || str_compare(extension, ".hlsl", sizeof("hlsl") - 1) == 0
     ) {
         element->type = ASSET_TYPE_GENERAL;
 
@@ -546,9 +548,8 @@ void build_asset(
 
         char* optimized = (char *) memory_get(memory_volatile, file.size + 1, 4);
 
-        const int32 opt_size = strncmp(extension, ".hlsl", sizeof("hlsl") - 1) == 0
-            ? directx_program_optimize(source, optimized)
-            : opengl_program_optimize(source, optimized);
+        // Same optimization for glsl + hlsl (comments + whitespace)
+        const int32 opt_size = shader_program_optimize(source, optimized);
 
         element->uncompressed = opt_size;
         *archive_body += lz4_encode((byte *) optimized, opt_size, *archive_body);
@@ -618,9 +619,9 @@ int32 build_asset_archive(
         char input_path[PATH_MAX_LENGTH];
         if (*file_path == '.') {
             memcpy(input_path, rel_path, PATH_MAX_LENGTH);
-            strcpy(input_path + strlen(input_path), file_path + 1);
+            str_copy(input_path + str_length(input_path), file_path + 1);
         } else {
-            strcpy(input_path, file_path);
+            str_copy(input_path, file_path);
         }
 
         build_asset(
@@ -696,9 +697,9 @@ int32 main(int32 argc, char* argv[])
     }
 
     for (int32 i = 3; i < argc; ++i) {
-        if (strcmp(argv[i], "-r") == 0) {
+        if (str_compare(argv[i], "-r") == 0) {
             _archive_release = true;
-        } else if (strcmp(argv[i], "-d") == 0) {
+        } else if (str_compare(argv[i], "-d") == 0) {
             _archive_release = false;
         } else {
             fprintf(stderr, "Unknown option %s (-d = debug archive, -r = release archive)\n", argv[i]);
@@ -720,7 +721,7 @@ int32 main(int32 argc, char* argv[])
     file_read(argv_path, &toc);
 
     // parsing the asset file id
-    int32 toc_id = atoi((char *) toc.content);
+    int32 toc_id = (int32) str_to_int((char *) toc.content);
     while (*toc.content != '\n') {
         ++toc.content;
         --toc.size;

@@ -1,0 +1,15 @@
+texture: ./atlas.png
+image_width: 16
+image_height: 16
+
+#left
+0 0
+8 0
+8 16
+0 16
+
+#right
+8 0
+16 0
+16 16
+8 16

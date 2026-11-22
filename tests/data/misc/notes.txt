@@ -1,0 +1,1 @@
+Plain text file, stored lz4 compressed

@@ -1,0 +1,151 @@
+version 7
+
+/////////////////////////////////////////////////////////////////////////
+// Styles of all scenes
+//
+// "@type" = type default, applied to every element of that type in the layout files
+// "name"  = named style, applied to elements with "style: name" in the layout files
+// The scene themes (e.g. scene2.themetxt) are applied after this theme -> they can overwrite these styles
+//
+// $part = style of a fixed child element (e.g. $title of a window)
+/////////////////////////////////////////////////////////////////////////
+
+// Assets of the theme (hex asset ids, archive id in the high byte)
+// The theme loader loads them or re-uses them if they are already loaded
+// A scene theme without "@theme" uses the font + atlas of this theme
+@theme
+    // AA_ID_UI_FONT_FONTTXT
+    font: 04000000
+    // AA_ID_UI_ATLAS_ATLASTXT
+    atlas: 04000002
+
+// Mouse cursor, the size is the image size
+@cursor
+    image: mouse_cursor
+
+/////////////////////////////////////////////////////////////////////////
+// Hud
+/////////////////////////////////////////////////////////////////////////
+
+// fps, clock, apm, net graph
+hud_text
+    font_size: 11
+    font_color: #FFFFFFFF
+
+hud_console
+    background_color: #262626FF
+
+hud_console_log
+    row_height: 18
+    font_size: 12
+    row_color: #262626FF
+    row_color_alt: #2A2A2AFF
+
+hud_console_input
+    background_color: #303030FF
+    font_size: 12
+
+/////////////////////////////////////////////////////////////////////////
+// Tool windows (e.g. game simulation window, debug window)
+// Layout: window -> scrollable panel below the title -> sections (tool_section heading + controls)
+/////////////////////////////////////////////////////////////////////////
+
+// Compact title bar without images (the large image title bar is only used by the test window)
+// WARNING: the content below the title starts at the title height (24) in the layout files
+tool_window
+    background_color: #262626F0
+    border_color: #444444FF
+    border_width: 1
+    $title
+        size: 100% 24
+        background_color: #333333FF
+    $title_label
+        font_size: 11
+        font_color: #FFFFFFFF
+    // Simple "X" instead of the close image
+    $close
+        size: 18 18
+        text: X
+        background_color_hover: #B33A3AFF
+        $label
+            font_size: 11
+            font_color: #DDDDDDFF
+
+// Heading of a section inside of a tool window
+tool_section
+    font_size: 12
+    font_color: #FFD27FFF
+
+// Push button inside of a tool window
+tool_button
+    background_color: #444444FF
+    background_color_hover: #2E7D32FF
+    $label
+        font_size: 11
+        font_color: #FFFFFFFF
+
+/////////////////////////////////////////////////////////////////////////
+// Game menu (Esc) + settings window (menu.layouttxt)
+/////////////////////////////////////////////////////////////////////////
+
+menu_button
+    background_color: #3A3A3AFF
+    background_color_hover: #2E7D32FF
+    $label
+        font_size: 13
+        font_color: #FFFFFFFF
+
+// Settings window + its pages: solid background (tool windows are slightly transparent)
+settings_window
+    background_color: #262626FF
+
+settings_page
+    background_color: #262626FF
+
+// Navigation of the settings window (left side)
+settings_nav_panel
+    background_color: #1E1E1EFF
+
+// Category heading in the navigation
+settings_category
+    font_size: 10
+    font_color: #FFD27FFF
+
+// Page button in the navigation (no background, the active page has the marker behind it)
+settings_nav
+    background_color_hover: #333333FF
+    $label
+        anchor: left center
+        pos: 12 0
+        font_size: 12
+        font_color: #DDDDDDFF
+
+// Highlight behind the button of the active page
+settings_nav_marker
+    background_color: #2E7D32FF
+
+settings_table
+    row_height: 22
+    font_size: 12
+
+// Explanation text on a page
+settings_hint
+    font_size: 11
+    font_color: #AAAAAAFF
+
+/////////////////////////////////////////////////////////////////////////
+// Debug overlay
+/////////////////////////////////////////////////////////////////////////
+
+debug_window
+    background_color: #262626F0
+    $title
+        size: 100% 22
+        background_color: #333333FF
+    $title_label
+        font_size: 11
+        font_color: #FFFFFFFF
+
+debug_table
+    row_height: 16
+    font_size: 11
