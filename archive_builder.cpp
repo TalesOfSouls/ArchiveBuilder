@@ -11,6 +11,7 @@
 #define DEBUG 0
 
 #include "../cOMS/system/FileUtils.cpp"
+#include "../cOMS/system/Console.h"
 #include "../cOMS/ui/UITheme.cpp"
 #include "../cOMS/utils/StringUtils.h"
 #include "../cOMS/asset/AssetArchive.h"
@@ -121,7 +122,7 @@ int32 asset_debug_blocks(const char* input, char* output, bool release, const ch
         const AssetDebugMarker marker = asset_debug_marker(pos, line_end);
         if (marker == ASSET_DEBUG_MARKER_BEGIN) {
             if (in_block) {
-                fprintf(stderr, "%s:%d: @debug_begin inside of the debug block of line %d (blocks can't be nested)\n", path, line_number, begin_line);
+                eprintf_fast("%s:%d: @debug_begin inside of the debug block of line %d (blocks can't be nested)\n", path, line_number, begin_line);
 
                 return -1;
             }
@@ -130,7 +131,7 @@ int32 asset_debug_blocks(const char* input, char* output, bool release, const ch
             begin_line = line_number;
         } else if (marker == ASSET_DEBUG_MARKER_END) {
             if (!in_block) {
-                fprintf(stderr, "%s:%d: @debug_end without @debug_begin\n", path, line_number);
+                eprintf_fast("%s:%d: @debug_end without @debug_begin\n", path, line_number);
 
                 return -1;
             }
@@ -153,7 +154,7 @@ int32 asset_debug_blocks(const char* input, char* output, bool release, const ch
     }
 
     if (in_block) {
-        fprintf(stderr, "%s:%d: @debug_begin without @debug_end\n", path, begin_line);
+        eprintf_fast("%s:%d: @debug_begin without @debug_end\n", path, begin_line);
 
         return -1;
     }
@@ -298,7 +299,7 @@ void build_asset(
     }
 
     if (!file_exists(abs_input_path)) {
-        printf("\x1b[31mCouldn't find %s\x1b[0m\n", abs_input_path);
+        printf_fast("\x1b[31mCouldn't find %s\x1b[0m\n", abs_input_path);
         return;
     }
 
@@ -359,7 +360,7 @@ void build_asset(
         }
 
         if (!ok) {
-            printf("\x1b[31m%s:%d %s\x1b[0m\n", abs_input_path, error.line, error.message ? error.message : "Couldn't read the file");
+            printf_fast("\x1b[31m%s:%d %s\x1b[0m\n", abs_input_path, error.line, error.message ? error.message : "Couldn't read the file");
             exit(EXIT_FAILURE);
         }
 
@@ -513,7 +514,7 @@ void build_asset(
         int32 height;
         byte* const pixels = stbi_load(abs_input_path, &width, &height, 0, 4);
         if (!pixels) {
-            printf("\x1b[31m%s: %s\x1b[0m\n", abs_input_path, stbi_failure_reason());
+            printf_fast("\x1b[31m%s: %s\x1b[0m\n", abs_input_path, stbi_failure_reason());
             exit(EXIT_FAILURE);
         }
 
@@ -690,9 +691,9 @@ int32 build_asset_archive(
 int32 main(int32 argc, char* argv[])
 {
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s <input> <output> [-d|-r]\n", argv[0]);
-        fprintf(stderr, "    -d  debug archive (default): debug blocks of text assets are kept\n");
-        fprintf(stderr, "    -r  release archive: debug blocks (// @debug_begin ... // @debug_end) are removed\n");
+        eprintf_fast("Usage: %s <input> <output> [-d|-r]\n", argv[0]);
+        eprintf_fast("    -d  debug archive (default): debug blocks of text assets are kept\n");
+        eprintf_fast("    -r  release archive: debug blocks (// @debug_begin ... // @debug_end) are removed\n");
         return EXIT_FAILURE;
     }
 
@@ -702,12 +703,12 @@ int32 main(int32 argc, char* argv[])
         } else if (str_compare(argv[i], "-d") == 0) {
             _archive_release = false;
         } else {
-            fprintf(stderr, "Unknown option %s (-d = debug archive, -r = release archive)\n", argv[i]);
+            eprintf_fast("Unknown option %s (-d = debug archive, -r = release archive)\n", argv[i]);
             return EXIT_FAILURE;
         }
     }
 
-    printf("Generating %s archive %s\n", _archive_release ? "release" : "debug", argv[2]);
+    printf_fast("Generating %s archive %s\n", _archive_release ? "release" : "debug", argv[2]);
 
     char rel_path[PATH_MAX_LENGTH];
     build_base_path(argv[1], rel_path);
@@ -743,5 +744,5 @@ int32 main(int32 argc, char* argv[])
     int32 asset_count = build_asset_archive(&memory_volatile, argv, rel_path, enum_char, &toc, toc_id);
     build_enum(&memory_volatile, enum_char, asset_count, argv[2], toc_id);
 
-    printf("\x1b[32mCreated archive %s\x1b[0m\n", argv[2]);
+    printf_fast("\x1b[32mCreated archive %s\x1b[0m\n", argv[2]);
 }

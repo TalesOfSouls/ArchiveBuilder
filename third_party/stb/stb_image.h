@@ -5092,7 +5092,7 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
 
    if (scan == STBI__SCAN_type) return 1;
 
-   for (;;) {
+   while (true) {
       stbi__pngchunk c = stbi__get_chunk_header(s);
       switch (c.type) {
          case STBI__PNG_TYPE('C','g','B','I'):
@@ -6839,7 +6839,7 @@ static stbi_uc *stbi__gif_load_next(stbi__context *s, stbi__gif *g, int *comp, i
    // clear my history;
    memset( g->history, 0x00, g->w * g->h );        // pixels that were affected previous frame
 
-   for (;;) {
+   while (true) {
       int tag = stbi__get8(s);
       switch (tag) {
          case 0x2C: /* Image Descriptor */
@@ -7547,7 +7547,7 @@ static int      stbi__pnm_isspace(char c)
 
 static void     stbi__pnm_skip_whitespace(stbi__context *s, char *c)
 {
-   for (;;) {
+   while (true) {
       while (!stbi__at_eof(s) && stbi__pnm_isspace(*c))
          *c = (char) stbi__get8(s);
 
