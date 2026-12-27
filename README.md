@@ -11,7 +11,7 @@ archive_builder <toc.cfg> <out.asset> [-d|-r]
 * Use absolute paths (relative paths are resolved against the directory of the exe)
 
 The first line of the `.cfg` is the archive id, every other line is an asset (`./` = relative to the `.cfg`).
-Supported: `.wav` (qoa), `.objtxt`, `.modeltxt`, `.langtxt`, `.themetxt`, `.atlastxt` + `.fonttxt` (+ their texture),
+Supported: `.wav` (qoa), `.soundtxt` (sound set, format: `../cOMS/audio/SoundSet.h`, + its `.wav` files), `.objtxt`, `.modeltxt`, `.langtxt`, `.themetxt`, `.atlastxt` + `.fonttxt` (+ their texture),
 `.png`/`.bmp`/`.tga` (qoi), `.fs`/`.vs`/`.hlsl` (optimized + lz4), everything else lz4.
 
 ## Build
@@ -19,7 +19,7 @@ Supported: `.wav` (qoa), `.objtxt`, `.modeltxt`, `.langtxt`, `.themetxt`, `.atla
 `build.bat [-d|-r]` (Windows, MSVC, x64/arm64) or `build.sh [-d|-r]` (Linux, g++, x86_64/aarch64), output `../build/archive_builder/`.
 Needs cOMS next to this repository (`../cOMS`).
 
-Third party code (stb_image) is vendored in `third_party/` (@see `third_party/README.md`).
+Third party code (stb_image) is vendored in `third_party/`, versions and licenses are listed in `third_party/README.md`.
 
 ## Tests
 

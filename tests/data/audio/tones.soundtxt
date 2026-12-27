@@ -1,0 +1,8 @@
+// tone.wav is already part of the archive, tone_mono.wav is added by the set
+sound_set
+    mode: shuffle
+    volume: 0.7 1.0
+    pitch: 0.95 1.05
+
+    sound: tone.wav weight: 3
+    sound: tone_mono.wav

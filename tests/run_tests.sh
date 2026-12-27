@@ -6,7 +6,7 @@
 #
 # Test data (tests/data):
 #     assets.cfg      one asset of every type the builder handles (wav, objtxt, modeltxt, langtxt, themetxt,
-#                     png, bmp, tga, atlastxt + texture, fonttxt + texture, shaders with debug blocks, other files)
+#                     png, bmp, tga, atlastxt + texture, fonttxt + texture, soundtxt + sound, shaders with debug blocks, other files)
 #                     -> debug + release archive and the id header, compared byte by byte with tests/expected
 #     invalid_*.cfg   archives that have to fail (e.g. nested debug blocks)
 #
@@ -58,8 +58,8 @@ done
 if cmp -s "$OUT/debug/test.asset" "$OUT/release/test.asset"; then fail "release archive without debug blocks"; else pass "release archive without debug blocks"; fi
 same "debug + release: same ids" "$OUT/debug/test.h" "$OUT/release/test.h"
 
-# Every asset of the table of contents (+ the 2 textures of the atlas/font) has an id
-ASSET_COUNT=$(( $(tail -n +2 "$DATA/assets.cfg" | grep -c .) + 2 ))
+# Every asset of the table of contents (+ the 2 textures of the atlas/font + 1 sound of the sound set) has an id
+ASSET_COUNT=$(( $(tail -n +2 "$DATA/assets.cfg" | grep -c .) + 3 ))
 ID_COUNT="$(grep -c 'AA_ID_' "$OUT/debug/test.h")"
 if [ "$ASSET_COUNT" = "$ID_COUNT" ]; then pass "id per asset ($ID_COUNT)"; else fail "$ID_COUNT ids for $ASSET_COUNT assets"; fi
 

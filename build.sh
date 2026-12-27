@@ -8,6 +8,7 @@
 # No cpu feature flags (-msse4.2, -mavx2, ...): cOMS uses its portable code paths -> the binary runs on every cpu
 # of the architecture it was built on (x86_64, aarch64, ...). CXX overrides the compiler (default g++).
 # -ffp-contract=off: no fused multiply-add (gcc uses it by default on aarch64) -> the same output on every platform
+# -fno-strict-aliasing: pointer casts like (const char **) &byte_pointer are used a lot, g++ -O2 would break them
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -31,7 +32,7 @@ mkdir -p "$DESTINATION_DIR"
 echo "Building archive_builder ($BUILD_TYPE, $(uname -m))"
 
 $CXX $BUILD_FLAGS -Wall -Wextra -std=c++20 \
-    -ffp-contract=off \
+    -ffp-contract=off -fno-strict-aliasing \
     -Wno-unused-result -Wno-unused-parameter -Wno-unused-function \
     -DUNICODE -D_UNICODE \
     -pthread \

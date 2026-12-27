@@ -25,6 +25,8 @@ enum AssetArchiveIdsTest : int32 {
     AA_ID_DEBUG_BLOCKS_FS = 12 | (7 << 24),
     AA_ID_SIMPLE_VS = 13 | (7 << 24),
     AA_ID_NOTES_TXT = 14 | (7 << 24),
+    AA_ID_TONES_SOUNDTXT = 15 | (7 << 24),
+    AA_ID_TONE_MONO_WAV = 16 | (7 << 24),
 };
 
 #endif

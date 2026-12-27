@@ -18,6 +18,7 @@
 #include "../cOMS/asset/AssetArchive.cpp"
 #include "../cOMS/audio/Audio.cpp"
 #include "../cOMS/audio/Qoa.h"
+#include "../cOMS/audio/SoundSetParser.h"
 #include "../cOMS/image/Image.cpp"
 #include "../cOMS/image/Qoi.h"
 #include "../cOMS/object/Mesh.cpp"
@@ -189,7 +190,7 @@ void enum_name_from_path(const char* path, char* enum_name) {
     // The reason for this is that we sometimes need platform/api specific file names
     // but in our enum we need the same name between all enums (e.g. compiled vulkan shaders)
     char* dot2 = str_right(enum_name, '.');
-    if (dot2 != NULL && last_dir < dot2) {
+    if (dot2 != NULL && enum_name < dot2) {
         *dot2 = '_';
         *dot = '\0';
     }
@@ -267,7 +268,7 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
         "#endif\n"
     );
 
-    FileBody enum_file = {0};
+    FileBody enum_file = {};
     enum_file.content = enum_file_data;
     enum_file.size = str_length((char *) enum_file_data);
 
@@ -281,6 +282,29 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
     file_write(output_path, &enum_file);
 }
 
+// Absolute paths of the assets in the archive (PATH_MAX_LENGTH per asset)
+static char* _asset_paths = NULL;
+
+/**
+ * Finds an asset of the archive
+ *
+ * @param const AssetArchiveHeader* header  Archive header
+ * @param const char*               path    Absolute path as it was passed to build_asset()
+ *
+ * @return int32 Index of the asset, -1 = not part of the archive
+ */
+static
+int32 asset_find(const AssetArchiveHeader* header, const char* path)
+{
+    for (uint32 i = 0; i < header->asset_count; ++i) {
+        if (str_compare(&_asset_paths[(size_t) PATH_MAX_LENGTH * i], path) == 0) {
+            return (int32) i;
+        }
+    }
+
+    return -1;
+}
+
 void build_asset(
     RingMemory* memory_volatile,
     const char* rel_path,
@@ -290,9 +314,9 @@ void build_asset(
     AssetArchiveHeader* header,
     int32 archive_id
 ) {
-    char abs_input_path[PATH_MAX_LENGTH] = {0};
+    char abs_input_path[PATH_MAX_LENGTH] = {};
     if (*input_path == '.') {
-        memcpy(abs_input_path, rel_path, PATH_MAX_LENGTH);
+        memcpy(abs_input_path, rel_path, sizeof(abs_input_path));
         str_copy(abs_input_path + str_length(abs_input_path), input_path + 1);
     } else {
         str_copy(abs_input_path, input_path);
@@ -304,6 +328,8 @@ void build_asset(
     }
 
     enum_name_from_path(abs_input_path, &enum_char[64 * header->asset_count]);
+
+    str_copy(&_asset_paths[(size_t) PATH_MAX_LENGTH * header->asset_count], abs_input_path);
 
     // Get the file extension of the asset (we handle file types differently)
     const char* extension = str_right(abs_input_path, '.');
@@ -331,6 +357,65 @@ void build_asset(
         *archive_body += qoa_encode(&audio, *archive_body);
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
+    } else if (str_compare(extension, ".soundtxt", sizeof(".soundtxt") - 1) == 0) {
+        element->type = ASSET_TYPE_SOUND_SET;
+
+        // Read file (null terminated)
+        FileBody file = {};
+        file_read(abs_input_path, &file, memory_volatile);
+
+        SoundSetSource source;
+        SoundSetError error = {};
+        if (!file.content || !sound_set_parse((const char *) file.content, &source, &error)) {
+            printf_fast("\x1b[31m%s:%d %s\x1b[0m\n", abs_input_path, error.line, error.message ? error.message : "Couldn't read the file");
+            exit(EXIT_FAILURE);
+        }
+
+        // The sounds are added behind the set, their ids are only known afterwards -> the set is written at the end
+        byte* const set_start = *archive_body;
+        *archive_body += SOUND_SET_HEADER_SIZE + source.set.count * SOUND_SET_ENTRY_SIZE;
+
+        element->uncompressed = (uint32) (source.set.count * sizeof(SoundSetEntry));
+        element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
+
+        char sound_path[PATH_MAX_LENGTH] = {};
+        build_base_path(abs_input_path, sound_path);
+        const size_t base_length = str_length(sound_path);
+
+        for (int32 i = 0; i < source.set.count; ++i) {
+            if (base_length + 1 + source.path_lengths[i] >= sizeof(sound_path)) {
+                printf_fast("\x1b[31m%s: The path of sound %d is too long\x1b[0m\n", abs_input_path, i + 1);
+                exit(EXIT_FAILURE);
+            }
+
+            sound_path[base_length] = '/';
+            memcpy(&sound_path[base_length + 1], source.paths[i], source.path_lengths[i]);
+            sound_path[base_length + 1 + source.path_lengths[i]] = '\0';
+
+            if (!file_exists(sound_path)) {
+                printf_fast("\x1b[31m%s: Couldn't find %s\x1b[0m\n", abs_input_path, sound_path);
+                exit(EXIT_FAILURE);
+            }
+
+            // Several sets can use the same sound
+            int32 sound_index = asset_find(header, sound_path);
+            if (sound_index < 0) {
+                sound_index = (int32) header->asset_count;
+                build_asset(
+                    memory_volatile,
+                    rel_path,
+                    sound_path,
+                    archive_body, body_start,
+                    enum_char,
+                    header,
+                    archive_id
+                );
+            }
+
+            source.sounds[i].asset_id = ASSET_ID_FROM_ARCHIVE_AND_ASSET(sound_index, archive_id);
+        }
+
+        sound_set_to_data(&source.set, set_start);
     } else if (str_compare(extension, ".objtxt", sizeof("objtxt") - 1) == 0) {
         element->type = ASSET_TYPE_OBJ;
 
@@ -348,7 +433,7 @@ void build_asset(
         element->type = ASSET_TYPE_MODEL;
 
         // Read file (null terminated)
-        FileBody file = {0};
+        FileBody file = {};
         file_read(abs_input_path, &file, memory_volatile);
 
         ModelFile model;
@@ -386,7 +471,7 @@ void build_asset(
         element->type = ASSET_TYPE_TEXTURE_ATLAS;
 
         // Read file
-        TextureAtlas atlas = {0};
+        TextureAtlas atlas = {};
         atlas_from_file_txt(&atlas, abs_input_path, memory_volatile);
 
         // Create output data
@@ -420,7 +505,7 @@ void build_asset(
             dependency_input_path[i] = '\0';
 
             texture_id = ASSET_ID_FROM_ARCHIVE_AND_ASSET(header->asset_count, archive_id);
-            char new_rel_path[PATH_MAX_LENGTH] = {0};
+            char new_rel_path[PATH_MAX_LENGTH] = {};
             build_base_path(abs_input_path, new_rel_path);
             build_asset(
                 memory_volatile,
@@ -437,7 +522,7 @@ void build_asset(
         element->type = ASSET_TYPE_FONT;
 
         // Read file
-        Font font = {0};
+        Font font = {};
         font.glyphs = (Glyph *) memory_get(memory_volatile, file_size(abs_input_path) + sizeof(Glyph), 4);
         font_from_file_txt(&font, abs_input_path, memory_volatile);
 
@@ -472,7 +557,7 @@ void build_asset(
             dependency_input_path[i] = '\0';
 
             texture_id = ASSET_ID_FROM_ARCHIVE_AND_ASSET(header->asset_count, archive_id);
-            char new_rel_path[PATH_MAX_LENGTH] = {0};
+            char new_rel_path[PATH_MAX_LENGTH] = {};
             build_base_path(abs_input_path, new_rel_path);
             build_asset(
                 memory_volatile,
@@ -506,7 +591,7 @@ void build_asset(
     ) {
         element->type = ASSET_TYPE_IMAGE;
 
-        Image image = {0};
+        Image image = {};
 
         // png, bmp + tga are loaded by stb_image -> every image has the same layout (rgba, first row = top)
         // @todo Once we have implemented our own png use image_from_file (it needs pre-allocated pixels)
@@ -534,11 +619,12 @@ void build_asset(
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
     } else if (str_compare(extension, ".fs", sizeof("fs") - 1) == 0
         || str_compare(extension, ".vs", sizeof("vs") - 1) == 0
+        || str_compare(extension, ".cs", sizeof(".cs")) == 0
         || str_compare(extension, ".hlsl", sizeof("hlsl") - 1) == 0
     ) {
         element->type = ASSET_TYPE_GENERAL;
 
-        FileBody file = {0};
+        FileBody file = {};
         file_read(abs_input_path, &file, memory_volatile);
 
         // Debug blocks (removed in release archives)
@@ -559,7 +645,7 @@ void build_asset(
     } else {
         element->type = ASSET_TYPE_GENERAL;
 
-        FileBody file = {0};
+        FileBody file = {};
         file_read(abs_input_path, &file, memory_volatile);
 
         element->uncompressed = (uint32) file.size;
@@ -578,21 +664,22 @@ int32 build_asset_archive(
     int32 archive_id
 )
 {
-    BufferMemory memory_output = {0};
+    BufferMemory memory_output = {};
     memory_output.memory = (byte *) malloc(sizeof(byte) * GIGABYTE * 4);
     memory_output.head = memory_output.memory;
     memory_output.size = sizeof(byte) * GIGABYTE * 4;
     memory_output.end = memory_output.memory + memory_output.size;
 
-    AssetArchiveHeader header = {0};
+    AssetArchiveHeader header = {};
     header.version = ASSET_ARCHIVE_VERSION;
     header.asset_element = (AssetArchiveElement *) malloc(sizeof(AssetArchiveElement) * 10000);
     header.asset_dependencies = (uint32 *) malloc(sizeof(uint32) * 10000);
+    _asset_paths = (char *) malloc((size_t) PATH_MAX_LENGTH * 10000);
 
     // We don't know how large our header actually needs to be
     // We just pick a generous offset.
     // Don't worry we will not store empty space in our archive file
-    FileBody output_body = {0};
+    FileBody output_body = {};
     output_body.content = memory_get(&memory_output, 4 * GIGABYTE, sizeof(size_t));
 
     // We need some space in the beginning for the header
@@ -619,10 +706,15 @@ int32 build_asset_archive(
         // Make path absolute based on input file
         char input_path[PATH_MAX_LENGTH];
         if (*file_path == '.') {
-            memcpy(input_path, rel_path, PATH_MAX_LENGTH);
+            memcpy(input_path, rel_path, sizeof(input_path));
             str_copy(input_path + str_length(input_path), file_path + 1);
         } else {
             str_copy(input_path, file_path);
+        }
+
+        // Already added by a sound set
+        if (asset_find(&header, input_path) >= 0) {
+            continue;
         }
 
         build_asset(
@@ -714,7 +806,7 @@ int32 main(int32 argc, char* argv[])
     build_base_path(argv[1], rel_path);
 
     // Table of contents used to create the archive file
-    FileBody toc = {0};
+    FileBody toc = {};
     toc.content = (byte *) malloc(sizeof(byte) * MEGABYTE * 4);
 
     char argv_path[PATH_MAX_LENGTH];
@@ -731,7 +823,7 @@ int32 main(int32 argc, char* argv[])
     ++toc.content;
     --toc.size;
 
-    RingMemory memory_volatile = {0};
+    RingMemory memory_volatile = {};
     memory_volatile.memory = (byte *) malloc(sizeof(byte) * GIGABYTE * 1);
     memory_volatile.head = memory_volatile.memory;
     memory_volatile.size = sizeof(byte) * GIGABYTE * 1;

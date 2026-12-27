@@ -1,0 +1,3 @@
+sound_set
+    loudness: 1.0
+    sound: tone.wav
