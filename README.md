@@ -11,7 +11,7 @@ archive_builder <toc.cfg> <out.asset> [-d|-r]
 * Use absolute paths (relative paths are resolved against the directory of the exe)
 
 The first line of the `.cfg` is the archive id, every other line is an asset (`./` = relative to the `.cfg`).
-Supported: `.wav` (qoa), `.soundtxt` (sound set, format: `../cOMS/audio/SoundSet.h`, + its `.wav` files), `.objtxt`, `.modeltxt`, `.langtxt`, `.themetxt`, `.atlastxt` + `.fonttxt` (+ their texture),
+Supported: `.wav` (qoa), `.ivf` (AV1 video, + the `.wav` file with the same name as its sound), `.soundtxt` (sound set, format: `../cOMS/audio/SoundSet.h`, + its `.wav` files), `.objtxt`, `.modeltxt`, `.langtxt`, `.themetxt`, `.atlastxt` + `.fonttxt` (+ their texture),
 `.png`/`.bmp`/`.tga` (qoi), `.fs`/`.vs`/`.hlsl` (optimized + lz4), everything else lz4.
 
 ## Build

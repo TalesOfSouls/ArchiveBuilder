@@ -19,6 +19,7 @@
 #include "../cOMS/audio/Audio.cpp"
 #include "../cOMS/audio/Qoa.h"
 #include "../cOMS/audio/SoundSetParser.h"
+#include "../cOMS/video/Ivf.h"
 #include "../cOMS/image/Image.cpp"
 #include "../cOMS/image/Qoi.h"
 #include "../cOMS/object/Mesh.cpp"
@@ -357,6 +358,50 @@ void build_asset(
         *archive_body += qoa_encode(&audio, *archive_body);
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
+    } else if (str_compare(extension, ".ivf") == 0) {
+        element->type = ASSET_TYPE_VIDEO;
+
+        // Already compressed -> read directly into the archive
+        FileBody file = {};
+        file.content = *archive_body;
+        file_read(abs_input_path, &file);
+
+        IvfHeader video;
+        if (file.size < IVF_HEADER_SIZE || !ivf_header_from_data(file.content, &video)) {
+            printf_fast("\x1b[31m%s: No valid IVF file\x1b[0m\n", abs_input_path);
+            exit(EXIT_FAILURE);
+        }
+
+        element->uncompressed = (uint32) file.size;
+        element->length = (uint32) file.size;
+        *archive_body += file.size;
+
+        // Sound of the video: same name with the extension .wav
+        char sound_path[PATH_MAX_LENGTH] = {};
+        const size_t name_length = (size_t) (extension - abs_input_path);
+        memcpy(sound_path, abs_input_path, name_length);
+        memcpy(&sound_path[name_length], ".wav", sizeof(".wav"));
+
+        if (file_exists(sound_path)) {
+            element->dependency_count = 1;
+            element->dependency_start = header->asset_dependency_count++;
+            header->asset_dependencies[element->dependency_start] = ASSET_ID_FROM_ARCHIVE_AND_ASSET(
+                header->asset_count,
+                archive_id
+            );
+
+            build_asset(
+                memory_volatile,
+                rel_path,
+                sound_path,
+                archive_body, body_start,
+                enum_char,
+                header,
+                archive_id
+            );
+        } else {
+            printf_fast("%s: video without sound (no .wav file with the same name)\n", abs_input_path);
+        }
     } else if (str_compare(extension, ".soundtxt", sizeof(".soundtxt") - 1) == 0) {
         element->type = ASSET_TYPE_SOUND_SET;
 
