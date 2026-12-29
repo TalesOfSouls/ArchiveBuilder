@@ -1,0 +1,12 @@
+# The lamp hangs from the plate, its chain is 3 voxels long
+part lamp hang 0 0.5 0
+    length 0.1875
+    weight 2
+    voxels 0 0 2 4 4 7
+end
+
+part plate rotate 0 0.5 0
+    axis 0 1 0
+    period 4
+    voxels 0 0 8 4 4 8 wood
+end

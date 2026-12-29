@@ -32,10 +32,17 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "third_party/stb/stb_image.h"
 
+#include <unordered_map>
+#include "VoxModel.h"
+
 // Archive mode (command line -d / -r, default debug)
 //      debug       debug archives: text assets keep their debug blocks
 //      release     release archives: the debug blocks are removed
 static bool _archive_release = false;
+
+// Max. assets of an archive + max. length of an id name incl. \0
+#define ARCHIVE_ASSETS_MAX 10000
+#define ARCHIVE_ID_NAME_LENGTH 64
 
 // Debug blocks in text assets (shaders):
 //      // @debug_begin
@@ -260,7 +267,7 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
         enum_file_data_temp += sprintf_fast(
             enum_file_data_temp,
             "    AA_ID_%s = %d | (%d << 24),\n",
-            &enum_char[64 * i], i, toc_id
+            &enum_char[ARCHIVE_ID_NAME_LENGTH * i], i, toc_id
         );
     }
 
@@ -285,6 +292,127 @@ void build_enum(RingMemory* memory_volatile, const char* enum_char, int32 asset_
 
 // Absolute paths of the assets in the archive (PATH_MAX_LENGTH per asset)
 static char* _asset_paths = NULL;
+
+// Archive data of a model
+struct ModelData {
+    // lz4 compressed if it is smaller than uncompressed
+    std::vector<byte> data;
+    uint32 uncompressed = 0;
+
+    // Empty = ok
+    std::string error;
+};
+
+// The vox files of the table of contents, converted in advance by several threads (path -> data)
+static std::unordered_map<std::string, ModelData> _vox_models;
+
+/**
+ * Creates the archive data of a model
+ *
+ * @param const char*   text    Model (*.modeltxt), NULL = couldn't be read
+ * @param ModelData*    out     Archive data
+ *
+ * @return void
+ */
+void model_data_create(const char* text, ModelData* out)
+{
+    ModelFile model;
+    ModelError error = {};
+    bool ok = text && model_measure(text, &model, &error);
+
+    std::vector<byte> memory;
+    if (ok) {
+        memory.resize((size_t) model_memory_size(&model) + MODEL_MEMORY_ALIGNMENT);
+        ok = model_parse(text, &model, (byte *) ALIGN_UP((uintptr_t) memory.data(), MODEL_MEMORY_ALIGNMENT), &error);
+    }
+
+    if (!ok) {
+        out->error = std::to_string(error.line) + " " + (error.message ? error.message : "Couldn't read the file");
+        return;
+    }
+
+    std::vector<byte> binary((size_t) model_data_size(&model));
+    out->uncompressed = (uint32) model_to_data(&model, binary.data());
+
+    std::vector<uint32> table(LZ4_FAST_HASH_SIZE);
+    out->data.resize(lz4_encode_bound(binary.size()));
+    const uint32 compressed = lz4_encode_fast(
+        binary.data(), (uint32) binary.size(),
+        out->data.data(), (uint32) out->data.size(), table.data()
+    );
+
+    // The runtime detects compressed models by their size
+    if (compressed && compressed < binary.size()) {
+        out->data.resize(compressed);
+        out->data.shrink_to_fit();
+    } else {
+        out->data = std::move(binary);
+    }
+}
+
+/**
+ * Converts a MagicaVoxel file into the archive data of a model
+ *
+ * @param const char*   path    Absolute path
+ * @param ModelData*    out     Archive data
+ *
+ * @return void
+ */
+void vox_model_data(const char* path, ModelData* out)
+{
+    std::string text;
+    VoxModelInfo info;
+    const char* const error = vox_file_convert(vox_path(path), &text, &info);
+    if (error) {
+        out->error = std::string(" ") + error;
+        return;
+    }
+
+    model_data_create(text.c_str(), out);
+}
+
+/**
+ * Converts all vox files of the table of contents
+ *
+ * @param const char* toc       Table of contents
+ * @param const char* rel_path  Directory of the table of contents
+ *
+ * @return void
+ */
+void vox_models_prepare(const char* toc, const char* rel_path)
+{
+    std::vector<std::pair<const std::string, ModelData>*> models;
+    const char* pos = toc;
+    while (*pos) {
+        const char* end = pos;
+        while (*end && *end != '\n') {
+            ++end;
+        }
+
+        std::string path(pos, end);
+        pos = *end ? end + 1 : end;
+        if (!path.empty() && path.back() == '\r') {
+            path.pop_back();
+        }
+        if (path.size() <= 4 || path.compare(path.size() - 4, 4, ".vox") != 0) {
+            continue;
+        }
+
+        // Same path as in build_asset()
+        if (path[0] == '.') {
+            path = rel_path + path.substr(1);
+        }
+
+        const auto inserted = _vox_models.emplace(path, ModelData());
+        if (inserted.second && file_exists(path.c_str())) {
+            models.push_back(&*inserted.first);
+        }
+    }
+
+    vox_parallel((int32_t) models.size(), [&](int32_t i) {
+        vox_model_data(models[i]->first.c_str(), &models[i]->second);
+    });
+}
 
 /**
  * Finds an asset of the archive
@@ -328,7 +456,18 @@ void build_asset(
         return;
     }
 
-    enum_name_from_path(abs_input_path, &enum_char[64 * header->asset_count]);
+    if (header->asset_count >= ARCHIVE_ASSETS_MAX) {
+        printf_fast("\x1b[31mToo many assets, max. %d\x1b[0m\n", ARCHIVE_ASSETS_MAX);
+        exit(EXIT_FAILURE);
+    }
+
+    const char* const file_name = str_right(abs_input_path, '/');
+    if (file_name && str_length(file_name + 1) >= ARCHIVE_ID_NAME_LENGTH) {
+        printf_fast("\x1b[31m%s: The file name is too long\x1b[0m\n", abs_input_path);
+        exit(EXIT_FAILURE);
+    }
+
+    enum_name_from_path(abs_input_path, &enum_char[ARCHIVE_ID_NAME_LENGTH * header->asset_count]);
 
     str_copy(&_asset_paths[(size_t) PATH_MAX_LENGTH * header->asset_count], abs_input_path);
 
@@ -474,29 +613,36 @@ void build_asset(
         *archive_body += element->uncompressed;
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
-    } else if (str_compare(extension, ".modeltxt", sizeof(".modeltxt") - 1) == 0) {
+    } else if (str_compare(extension, ".modeltxt", sizeof(".modeltxt") - 1) == 0
+        || str_compare(extension, ".vox", sizeof(".vox")) == 0
+    ) {
         element->type = ASSET_TYPE_MODEL;
 
-        // Read file (null terminated)
-        FileBody file = {};
-        file_read(abs_input_path, &file, memory_volatile);
-
-        ModelFile model;
-        ModelError error = {};
-        bool ok = file.content && model_measure((const char *) file.content, &model, &error);
-        if (ok) {
-            byte* const model_memory = memory_get(memory_volatile, model_memory_size(&model), MODEL_MEMORY_ALIGNMENT);
-            ok = model_parse((const char *) file.content, &model, model_memory, &error);
+        ModelData converted;
+        const ModelData* model = &converted;
+        if (str_compare(extension, ".vox", sizeof(".vox")) == 0) {
+            const auto prepared = _vox_models.find(abs_input_path);
+            if (prepared != _vox_models.end()) {
+                model = &prepared->second;
+            } else {
+                vox_model_data(abs_input_path, &converted);
+            }
+        } else {
+            // Null terminated
+            FileBody file = {};
+            file_read(abs_input_path, &file, memory_volatile);
+            model_data_create((const char *) file.content, &converted);
         }
 
-        if (!ok) {
-            printf_fast("\x1b[31m%s:%d %s\x1b[0m\n", abs_input_path, error.line, error.message ? error.message : "Couldn't read the file");
+        if (!model->error.empty()) {
+            printf_fast("\x1b[31m%s:%s\x1b[0m\n", abs_input_path, model->error.c_str());
             exit(EXIT_FAILURE);
         }
 
         // Create output data
-        element->uncompressed = (uint32) model_to_data(&model, *archive_body);
-        *archive_body += element->uncompressed;
+        element->uncompressed = model->uncompressed;
+        memcpy(*archive_body, model->data.data(), model->data.size());
+        *archive_body += model->data.size();
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
     } else if (str_compare(extension, ".langtxt", sizeof("langtxt") - 1) == 0) {
@@ -717,9 +863,10 @@ int32 build_asset_archive(
 
     AssetArchiveHeader header = {};
     header.version = ASSET_ARCHIVE_VERSION;
-    header.asset_element = (AssetArchiveElement *) malloc(sizeof(AssetArchiveElement) * 10000);
-    header.asset_dependencies = (uint32 *) malloc(sizeof(uint32) * 10000);
-    _asset_paths = (char *) malloc((size_t) PATH_MAX_LENGTH * 10000);
+    // Zeroed: most assets don't set their dependencies
+    header.asset_element = (AssetArchiveElement *) calloc(ARCHIVE_ASSETS_MAX, sizeof(AssetArchiveElement));
+    header.asset_dependencies = (uint32 *) calloc(ARCHIVE_ASSETS_MAX, sizeof(uint32));
+    _asset_paths = (char *) malloc((size_t) PATH_MAX_LENGTH * ARCHIVE_ASSETS_MAX);
 
     // We don't know how large our header actually needs to be
     // We just pick a generous offset.
@@ -730,6 +877,8 @@ int32 build_asset_archive(
     // We need some space in the beginning for the header
     byte* body_start = output_body.content + 100 * MEGABYTE;
     byte* archive_body = body_start;
+
+    vox_models_prepare((const char *) toc->content, rel_path);
 
     // Create archive file data by loading the assets from the table of contents (toc)
     // and then loading this asset data into our archive file
@@ -827,10 +976,22 @@ int32 build_asset_archive(
 
 int32 main(int32 argc, char* argv[])
 {
+    if (argc == 4 && str_compare(argv[1], "-vox") == 0) {
+        return vox_command_convert(argv[2], argv[3]);
+    }
+
+    if (argc == 5 && str_compare(argv[1], "-catalog") == 0) {
+        return vox_command_catalog(argv[2], argv[3], argv[4]);
+    }
+
     if (argc < 3) {
         eprintf_fast("Usage: %s <input> <output> [-d|-r]\n", argv[0]);
         eprintf_fast("    -d  debug archive (default): debug blocks of text assets are kept\n");
         eprintf_fast("    -r  release archive: debug blocks (// @debug_begin ... // @debug_end) are removed\n");
+        eprintf_fast("       %s -vox <file.vox> <file.modeltxt> or <directory> <directory>\n", argv[0]);
+        eprintf_fast("    Converts MagicaVoxel files into models\n");
+        eprintf_fast("       %s -catalog <toc.cfg> <vox directory in the toc> <header.h>\n", argv[0]);
+        eprintf_fast("    Adds new vox files to the table of contents + creates the table of the objects\n");
         return EXIT_FAILURE;
     }
 
@@ -875,7 +1036,7 @@ int32 main(int32 argc, char* argv[])
     memory_volatile.end = memory_volatile.memory + memory_volatile.size;
 
     // This holds all the enum names
-    char* enum_char = (char *) malloc(sizeof(char) * 64 * 1024);
+    char* enum_char = (char *) malloc(sizeof(char) * ARCHIVE_ID_NAME_LENGTH * ARCHIVE_ASSETS_MAX);
 
     // Careful, argv and toc both get modified.
     int32 asset_count = build_asset_archive(&memory_volatile, argv, rel_path, enum_char, &toc, toc_id);
