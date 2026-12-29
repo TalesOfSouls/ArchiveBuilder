@@ -1,0 +1,17 @@
+asset 1 tex cloth/fabric.png
+
+mat 90 flag_cloth
+    tex base 1
+    cloth side 0.2
+    flags vcolor double
+end
+
+layout pos nrm uv0 col sec
+v 0 0.1 0  0 0 1  0 1  0.8 0.2 0.2 1  3 1
+v 0.5 0.1 0  0 0 1  1 1  0.8 0.2 0.2 1  3 1
+v 0 0.3 0  0 0 1  0 0  0.8 0.2 0.2 1  3 1
+v 0.5 0.3 0  0 0 1  1 0  0.8 0.2 0.2 1  3 1
+
+mesh cloth 90
+f 0 3 1
+f 0 2 3
