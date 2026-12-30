@@ -17,15 +17,9 @@ Supported: `.vox` (MagicaVoxel, see below), `.wav` (qoa), `.soundtxt` (sound set
 ## MagicaVoxel models
 
 `.vox` files can be used directly in a `.cfg`, they are converted to models while the archive is built (id `AA_ID_<NAME>_VOX`).
-The conversion is also available as a tool, e.g. to check the result or to continue in the text format:
-
-```
-archive_builder -vox <file.vox> <file.modeltxt>
-archive_builder -vox <directory> <directory>
-```
 
 * z up / front -y (MagicaVoxel) becomes y up / front +z, the origin is the bottom center, all objects of a file are merged
-* Only visible faces are created, neighboring faces with the same color are merged
+* The voxels become a low poly surface (see below), only its visible part is created
 * Colors with the material `emit` glow and are a light source (max. 4 different glow colors)
 
 A `vox.cfg` file changes the settings of its directory + the directories below it (one setting per line):
@@ -124,6 +118,16 @@ variation with the same name keeps the id. The table `EDITOR_OBJECT_PRESETS` of 
 The `.cfg` is updated too, its order (= asset ids) doesn't matter. `.vox` lines outside of the directory are normal assets.
 Saved maps contain the object ids: **never change, sort or remove a line of the header**.
 
+### Low poly
+
+The voxels are always turned into a low poly surface (`VoxLowPoly.h`):
+
+1. Single voxels on a flat side + small color noise are removed
+2. The steps of round shapes + slopes are smoothed, all other edges are real ones and remain sharp
+3. Edges are collapsed as long as the surface stays close to the original one (`VOX_LOWPOLY_ERROR_*`), color borders are kept
+
+The most important settings are `VOX_LOWPOLY_ERROR_MIN`, `_MAX` + `_SIZE` (larger = fewer triangles). The voxels of flexible chains remain.
+
 ## Build
 
 `build.bat [-d|-r]` (Windows, MSVC, x64/arm64) or `build.sh [-d|-r]` (Linux, g++, x86_64/aarch64), output `../build/archive_builder/`.
@@ -142,4 +146,5 @@ After an intended change of the archive format, update `tests/expected`:
 ```sh
 ../build/archive_builder/archive_builder "$PWD/tests/data/assets.cfg" "$PWD/tests/expected/debug/test.asset" -d
 ../build/archive_builder/archive_builder "$PWD/tests/data/assets.cfg" "$PWD/tests/expected/release/test.asset" -r
+../build/archive_builder/archive_builder "$PWD/tests/data/vox_models.cfg" "$PWD/tests/expected/vox_models.asset" -r
 ```

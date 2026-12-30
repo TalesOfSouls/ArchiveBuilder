@@ -20,9 +20,9 @@
 
 // id, asset, type, has emitters, colors, bounds [m], index in the presets + 1
 static const EditorObjectAsset EDITOR_OBJECT_ASSETS[EDITOR_OBJECT_ASSET_COUNT] = {
-    { 256, AA_ID_POT_01_VOX, 0, 1, 0x4A311E, 0xFFF0A0, { { -0.781250f, 0.000000f, -0.687500f }, { 0.781250f, 2.062500f, 0.687500f } } }, // crafting/pot/pot_01.vox
-    { 257, AA_ID_POT_01_VOX, 0, 1, 0x9A7B4E, 0xFFF0A0, { { -0.781250f, 0.000000f, -0.687500f }, { 0.781250f, 2.062500f, 0.687500f } }, 1 }, // crafting/pot/pot_02 = pot_01
-    { 258, AA_ID_POT_01_VOX, 0, 1, 0x4A311E, 0xFFF0A0, { { -0.781250f, 0.000000f, -0.687500f }, { 0.781250f, 2.062500f, 0.687500f } }, 2 }, // crafting/pot/pot_03 = pot_01
+    { 256, AA_ID_POT_01_VOX, 0, 1, 0x4A311E, 0xFFF0A0, { { -0.781250f, -0.008908f, -0.687500f }, { 0.781250f, 2.055517f, 0.687500f } } }, // crafting/pot/pot_01.vox
+    { 257, AA_ID_POT_01_VOX, 0, 1, 0x9A7B4E, 0xFFF0A0, { { -0.781250f, -0.008908f, -0.687500f }, { 0.781250f, 2.055517f, 0.687500f } }, 1 }, // crafting/pot/pot_02 = pot_01
+    { 258, AA_ID_POT_01_VOX, 0, 1, 0x4A311E, 0xFFF0A0, { { -0.781250f, -0.008908f, -0.687500f }, { 0.781250f, 2.055517f, 0.687500f } }, 2 }, // crafting/pot/pot_03 = pot_01
 };
 
 // id of the vox file, colors of its lights, colors of its sections (not persistent)

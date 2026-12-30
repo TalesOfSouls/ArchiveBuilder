@@ -31,7 +31,6 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "third_party/stb/stb_image.h"
 
-#include <unordered_map>
 #include "VoxModel.h"
 
 // Archive mode (command line -d / -r, default debug)
@@ -295,79 +294,119 @@ static char* _asset_paths = NULL;
 // Archive data of a model
 struct ModelData {
     // lz4 compressed if it is smaller than uncompressed
-    std::vector<byte> data;
-    uint32 uncompressed = 0;
+    byte* data;
+    uint32 size;
+    uint32 uncompressed;
 
-    // Empty = ok
-    std::string error;
+    // NULL = ok
+    const char* error;
 };
 
-// The vox files of the table of contents, converted in advance by several threads (path -> data)
-static std::unordered_map<std::string, ModelData> _vox_models;
+// Vox files of the table of contents + other models
+static BufferMemory _vox_memory;
+
+// The vox files of the table of contents, converted in advance by several threads. Names = sorted absolute paths
+static ArrayVector<VoxName> _vox_model_names;
+static ModelData* _vox_models = NULL;
 
 /**
  * Creates the archive data of a model
  *
+ * @param BufferMemory* memory  Memory, contains the data
  * @param const char*   text    Model (*.modeltxt), NULL = couldn't be read
  * @param ModelData*    out     Archive data
  *
  * @return void
  */
-void model_data_create(const char* text, ModelData* out)
+void model_data_create(BufferMemory* memory, const char* text, ModelData* out)
 {
     ModelFile model;
     ModelError error = {};
     bool ok = text && model_measure(text, &model, &error);
-
-    std::vector<byte> memory;
     if (ok) {
-        memory.resize((size_t) model_memory_size(&model) + MODEL_MEMORY_ALIGNMENT);
-        ok = model_parse(text, &model, (byte *) ALIGN_UP((uintptr_t) memory.data(), MODEL_MEMORY_ALIGNMENT), &error);
+        const size_t model_size = (size_t) model_memory_size(&model);
+        vox_memory_commit(memory, model_size + MODEL_MEMORY_ALIGNMENT);
+        byte* const model_memory = memory_get(memory, model_size, MODEL_MEMORY_ALIGNMENT);
+        memset(model_memory, 0, model_size);
+        ok = model_parse(text, &model, model_memory, &error);
     }
 
     if (!ok) {
-        out->error = std::to_string(error.line) + " " + (error.message ? error.message : "Couldn't read the file");
+        char* const message = (char *) memory_get(memory, 512);
+        snprintf(message, 512, "%d %s", (int) error.line, error.message ? error.message : "Couldn't read the file");
+        out->error = message;
         return;
     }
 
-    std::vector<byte> binary((size_t) model_data_size(&model));
-    out->uncompressed = (uint32) model_to_data(&model, binary.data());
+    const size_t size = (size_t) model_data_size(&model);
+    const size_t bound = lz4_encode_bound(size);
+    vox_memory_commit(memory, size + bound + LZ4_FAST_HASH_SIZE * sizeof(uint32));
+    byte* const binary = memory_get(memory, size);
+    memset(binary, 0, size);
+    out->uncompressed = (uint32) model_to_data(&model, binary);
 
-    std::vector<uint32> table(LZ4_FAST_HASH_SIZE);
-    out->data.resize(lz4_encode_bound(binary.size()));
-    const uint32 compressed = lz4_encode_fast(
-        binary.data(), (uint32) binary.size(),
-        out->data.data(), (uint32) out->data.size(), table.data()
-    );
+    byte* const compressed = memory_get(memory, bound);
+    uint32* const table = (uint32 *) memory_get(memory, LZ4_FAST_HASH_SIZE * sizeof(uint32));
+    memset(table, 0, LZ4_FAST_HASH_SIZE * sizeof(uint32));
+    const uint32 compressed_size = lz4_encode_fast(binary, (uint32) size, compressed, (uint32) bound, table);
 
     // The runtime detects compressed models by their size
-    if (compressed && compressed < binary.size()) {
-        out->data.resize(compressed);
-        out->data.shrink_to_fit();
-    } else {
-        out->data = std::move(binary);
-    }
+    const bool is_compressed = compressed_size && compressed_size < size;
+    out->data = is_compressed ? compressed : binary;
+    out->size = is_compressed ? compressed_size : (uint32) size;
 }
 
 /**
  * Converts a MagicaVoxel file into the archive data of a model
  *
+ * @param BufferMemory* memory  Memory, contains the data
  * @param const char*   path    Absolute path
  * @param ModelData*    out     Archive data
  *
  * @return void
  */
-void vox_model_data(const char* path, ModelData* out)
+void vox_model_data(BufferMemory* memory, const char* path, ModelData* out)
 {
-    std::string text;
+    char vox_file[PATH_MAX_LENGTH];
+    vox_path(vox_file, path);
+    ArrayVector<char> text;
     VoxModelInfo info;
-    const char* const error = vox_file_convert(vox_path(path), &text, &info);
+    const char* const error = vox_file_convert(memory, vox_file, &text, &info);
     if (error) {
-        out->error = std::string(" ") + error;
+        const size_t length = str_length(error);
+        vox_memory_commit(memory, length + 2);
+        char* const message = (char *) memory_get(memory, length + 2);
+        message[0] = ' ';
+        memcpy(message + 1, error, length + 1);
+        out->error = message;
         return;
     }
 
-    model_data_create(text.c_str(), out);
+    model_data_create(memory, text.elements, out);
+}
+
+// The memory is reset before the next file -> the archive data is copied
+static
+void vox_model_work(void*, int32_t index, BufferMemory* memory)
+{
+    const char* const path = _vox_model_names.elements[index].text;
+    ModelData* const out = &_vox_models[index];
+    if (!file_exists(path)) {
+        return;
+    }
+
+    ModelData model = {};
+    vox_model_data(memory, path, &model);
+    const size_t size = model.error ? str_length(model.error) + 1 : model.size;
+    byte* const data = (byte *) malloc(size);
+    if (!data) {
+        fprintf(stderr, "Not enough memory\n");
+        exit(EXIT_FAILURE);
+    }
+    memcpy(data, model.error ? (const byte *) model.error : model.data, size);
+    *out = model;
+    out->data = data;
+    out->error = model.error ? (const char *) data : NULL;
 }
 
 /**
@@ -380,37 +419,42 @@ void vox_model_data(const char* path, ModelData* out)
  */
 void vox_models_prepare(const char* toc, const char* rel_path)
 {
-    std::vector<std::pair<const std::string, ModelData>*> models;
+    // Max. number of files + length of their paths
+    const int32 line_max = (int32) str_count(toc, "\n") + 1;
+    vox_memory_commit(
+        &_vox_memory,
+        (size_t) line_max * (sizeof(VoxName) + sizeof(ModelData) + str_length(rel_path) + 16) + str_length(toc)
+    );
+    array_vector_init(&_vox_model_names, &_vox_memory, line_max);
+    _vox_models = (ModelData *) memory_get(&_vox_memory, (size_t) line_max * sizeof(ModelData));
+    memset(_vox_models, 0, (size_t) line_max * sizeof(ModelData));
+
     const char* pos = toc;
     while (*pos) {
-        const char* end = pos;
-        while (*end && *end != '\n') {
-            ++end;
+        const char* const start = pos;
+        const char* const end = str_find(start, '\n');
+        size_t length = end ? (size_t) (end - start) : str_length(start);
+        pos = end ? end + 1 : start + length;
+        if (length && start[length - 1] == '\r') {
+            --length;
         }
-
-        std::string path(pos, end);
-        pos = *end ? end + 1 : end;
-        if (!path.empty() && path.back() == '\r') {
-            path.pop_back();
-        }
-        if (path.size() <= 4 || path.compare(path.size() - 4, 4, ".vox") != 0) {
+        if (length <= 4 || memcmp(start + length - 4, ".vox", 4) != 0) {
             continue;
         }
 
         // Same path as in build_asset()
-        if (path[0] == '.') {
-            path = rel_path + path.substr(1);
-        }
-
-        const auto inserted = _vox_models.emplace(path, ModelData());
-        if (inserted.second && file_exists(path.c_str())) {
-            models.push_back(&*inserted.first);
-        }
+        const bool is_relative = start[0] == '.';
+        const size_t rel_length = is_relative ? str_length(rel_path) : 0;
+        length -= is_relative ? 1 : 0;
+        char* const path = (char *) memory_get(&_vox_memory, rel_length + length + 1);
+        memcpy(path, rel_path, rel_length);
+        memcpy(path + rel_length, start + (is_relative ? 1 : 0), length);
+        path[rel_length + length] = '\0';
+        array_vector_insert(&_vox_model_names, VoxName { path, _vox_model_names.count });
     }
+    vox_names_sort(&_vox_model_names);
 
-    vox_parallel((int32_t) models.size(), [&](int32_t i) {
-        vox_model_data(models[i]->first.c_str(), &models[i]->second);
-    });
+    vox_parallel(_vox_model_names.count, vox_model_work, NULL);
 }
 
 /**
@@ -573,31 +617,33 @@ void build_asset(
     ) {
         element->type = ASSET_TYPE_MODEL;
 
-        ModelData converted;
+        ModelData converted = {};
         const ModelData* model = &converted;
+        byte* const head = _vox_memory.head;
         if (str_compare(extension, ".vox", sizeof(".vox")) == 0) {
-            const auto prepared = _vox_models.find(abs_input_path);
-            if (prepared != _vox_models.end()) {
-                model = &prepared->second;
+            const VoxName* const prepared = vox_names_find(&_vox_model_names, abs_input_path);
+            if (prepared) {
+                model = &_vox_models[prepared - _vox_model_names.elements];
             } else {
-                vox_model_data(abs_input_path, &converted);
+                vox_model_data(&_vox_memory, abs_input_path, &converted);
             }
         } else {
             // Null terminated
             FileBody file = {};
             file_read(abs_input_path, &file, memory_volatile);
-            model_data_create((const char *) file.content, &converted);
+            model_data_create(&_vox_memory, (const char *) file.content, &converted);
         }
 
-        if (!model->error.empty()) {
-            printf_fast("\x1b[31m%s:%s\x1b[0m\n", abs_input_path, model->error.c_str());
+        if (model->error) {
+            printf_fast("\x1b[31m%s:%s\x1b[0m\n", abs_input_path, model->error);
             exit(EXIT_FAILURE);
         }
 
         // Create output data
         element->uncompressed = model->uncompressed;
-        memcpy(*archive_body, model->data.data(), model->data.size());
-        *archive_body += model->data.size();
+        memcpy(*archive_body, model->data, model->size);
+        *archive_body += model->size;
+        memory_rewind(&_vox_memory, head);
 
         element->length = (uint32) ((uintptr_t) *archive_body - (uintptr_t) element_start);
     } else if (str_compare(extension, ".langtxt", sizeof("langtxt") - 1) == 0) {
@@ -931,20 +977,16 @@ int32 build_asset_archive(
 
 int32 main(int32 argc, char* argv[])
 {
-    if (argc == 4 && str_compare(argv[1], "-vox") == 0) {
-        return vox_command_convert(argv[2], argv[3]);
-    }
+    buffer_alloc(&_vox_memory, VOX_MEMORY_SIZE, VOX_MEMORY_SIZE_MAX);
 
     if (argc == 5 && str_compare(argv[1], "-catalog") == 0) {
-        return vox_command_catalog(argv[2], argv[3], argv[4]);
+        return vox_command_catalog(&_vox_memory, argv[2], argv[3], argv[4]);
     }
 
     if (argc < 3) {
         eprintf_fast("Usage: %s <input> <output> [-d|-r]\n", argv[0]);
         eprintf_fast("    -d  debug archive (default): debug blocks of text assets are kept\n");
         eprintf_fast("    -r  release archive: debug blocks (// @debug_begin ... // @debug_end) are removed\n");
-        eprintf_fast("       %s -vox <file.vox> <file.modeltxt> or <directory> <directory>\n", argv[0]);
-        eprintf_fast("    Converts MagicaVoxel files into models\n");
         eprintf_fast("       %s -catalog <toc.cfg> <vox directory in the toc> <header.h>\n", argv[0]);
         eprintf_fast("    Adds new vox files to the table of contents + creates the table of the objects\n");
         return EXIT_FAILURE;
